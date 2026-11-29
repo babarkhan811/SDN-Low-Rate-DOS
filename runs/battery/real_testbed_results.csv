@@ -1,0 +1,10 @@
+cell,detector,tier,detected,tp,n_attackers,n_false_positives,ttd_s
+B3_T0,B3,T0,0,0,1,3,
+B3_T4fast,B3,T4fast,1,2,2,6,2.07
+B3_T4slow,B3,T4slow,1,2,2,7,3.99
+P2_T0,P2,T0,1,1,1,0,0.96
+P2_T4fast,P2,T4fast,0,0,2,0,
+P2_T4slow,P2,T4slow,0,0,2,0,
+P3_T0,P3,T0,1,1,1,0,0.94
+P3_T4fast,P3,T4fast,1,2,2,0,2.02
+P3_T4slow,P3,T4slow,0,0,2,0,

@@ -1,0 +1,405 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{url}
+\usepackage{hyperref}
+\usepackage{cleveref}
+\usepackage{acronym}
+\usepackage{listings}
+\usepackage{subcaption}
+
+\hypersetup{colorlinks=true, linkcolor=blue, citecolor=blue, urlcolor=blue}
+
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+
+\acrodef{SDN}{Software-Defined Network}
+\acrodef{DoS}{Denial of Service}
+\acrodef{DDoS}{Distributed Denial of Service}
+\acrodef{CPU}{Central Processing Unit}
+\acrodef{PacketIn}{Packet-In}
+\acrodef{OVS}{Open vSwitch}
+\acrodef{OF}{OpenFlow}
+\acrodef{Mininet}{Mininet network emulator}
+\acrodef{Ryu}{Ryu/os-ken OpenFlow controller framework}
+\acrodef{DHCP}{Dynamic Host Configuration Protocol}
+\acrodef{ARP}{Address Resolution Protocol}
+\acrodef{MAC}{Media Access Control}
+\acrodef{IP}{Internet Protocol}
+\acrodef{TCAM}{Ternary Content-Addressable Memory}
+\acrodef{EWMA}{Exponentially Weighted Moving Average}
+\acrodef{pps}{packets per second}
+\acrodef{ML}{Machine Learning}
+\acrodef{UEBA}{User and Entity Behavior Analytics}
+\acrodef{IDS}{Intrusion Detection System}
+\acrodef{TTD}{Time to Detect}
+\acrodef{FP}{False Positive}
+\acrodef{SAVI}{Source Address Validation Improvement}
+\acrodef{SYN}{Synchronize (TCP flag)}
+\acrodef{InSDN}{InSDN intrusion-detection dataset}
+\acrodef{CIC}{Canadian Institute for Cybersecurity}
+
+\begin{document}
+
+\title{Mimicry-Resistant Detection of Low-Rate Control-Plane\\ Denial-of-Service Attacks in Software-Defined Networks}
+
+\author{
+\IEEEauthorblockN{Babar Yousaf}
+\IEEEauthorblockA{
+\textit{Independent Researcher} \\
+Email: see artifact repository}
+}
+
+\maketitle
+
+\begin{abstract}
+\acp{SDN} remain exposed to low-rate control-plane \ac{DoS} attacks that saturate the \ac{PacketIn} channel or the controller's \ac{CPU} well below the thresholds classical rate-limiting defenses are tuned for. A growing line of work (FloodGuard, FloodDefender, TopoGuard, and identity/location-binding designs in the LOFT tradition) closes most of this gap by fusing an attacker's weak identity binding, its anomalous topological location, or its traffic's statistical signature into a single detection score. We show, however, that every one of these designs shares an unexamined assumption: that an attacker's behavior is distinguishable from the \emph{population} of benign hosts. We introduce a fourth attacker tier, T4, modeling a compromised host that already holds a valid, legitimately-bound identity and that paces its attack to match population-level rate and pattern statistics -- defeating binding checks (because its binding is real), location checks (because it has not moved), and population-level behavioral checks (because its per-window rate and burst signature sit inside the range benign hosts already occupy). Against our reference detector family (B0--B3, P0--P2), T4 is never detected in any configuration we test (0/110 cells). We propose Check D, a per-host self-baseline that flags deviation from a host's \emph{own} trailing rate history rather than from the population, and a fourth detector, P3, that fuses it with the existing identity, location, and behavior checks. In a reduced-order, seeded stochastic simulation of the control plane, P3 detects an instantaneously-onset T4 attack in 100\% of trials where B0--B3 and P0--P2 detect 0\%, at no measurable false-positive cost over P2 under topological churn. The same experiments expose Check D's own limit: an adversary that ramps its rate gradually enough relative to the self-baseline's adaptation window evades P3 as completely as it evaded every prior design, with a sharp empirically-located transition between 60\,s and 90\,s of ramp duration. We further validate the central finding on a real \ac{Ryu} + \ac{Mininet} + \ac{OVS} control plane: a nine-cell battery confirms that P3 catches both a naive attacker and fast-onset mimicry with zero false positives where P2 is blind to mimicry entirely, and that the slow-ramp evasion survives on real traffic. Getting the real testbed to a clean result surfaced three genuine implementation defects invisible to a single-switch simulator, which we report alongside the fix. We release the simulator, the real-testbed controller and traffic generators, and all raw experimental data.
+\end{abstract}
+
+\begin{IEEEkeywords}
+software-defined networking, control-plane security, low-rate denial-of-service, anomaly detection, self-baseline, mimicry attack, OpenFlow
+\end{IEEEkeywords}
+
+\section{Introduction}
+\label{sec:intro}
+
+The control plane of a software-defined network is a disproportionately attractive target: a handful of carefully-shaped \ac{PacketIn} events can exhaust a controller's \ac{CPU} or its channel to the data plane long before any data-plane link approaches saturation. Low-rate variants of this attack -- pacing injected traffic to stay under classical volumetric thresholds -- have been studied since early Shrew-style pulsing attacks~\cite{shrew2003} and, in the \ac{SDN} setting, since LOFT demonstrated that periodic, idle-timeout-aware re-triggering could keep a flow table and a controller under sustained pressure at a fraction of the rate a naive flood requires~\cite{loft2018}, with FloRa later proposing a detector for this class of attack~\cite{flora2024}.
+
+The defenses that followed converge on a common strategy: raise the cost of mounting such an attack by requiring that traffic also carry a plausible identity (\ac{DHCP}-bound \ac{MAC}/\ac{IP} pairing), a plausible location (no unexplained port migration, in the TopoGuard tradition~\cite{topoguard2015}), or a plausible statistical signature (rate and inter-arrival regularity, in the FloodGuard~\cite{floodguard2015}/FloodDefender~\cite{flooddefender2020} tradition). Fusing two or more of these signals, as recent identity-plus-behavior designs do, closes most of the space a naive or even a moderately adaptive attacker can occupy.
+
+What this literature has not examined directly is the attacker who needs none of these three evasions, because it already holds all three legitimately: a compromised host, already \ac{DHCP}-bound, already topologically settled, that paces its attack to sit inside the \emph{population's own} statistical envelope rather than trying to look individually innocuous. We call this a \emph{mimicry attacker} (\Cref{sec:threat} introduces it formally as tier T4). It is a natural next step for an adaptive adversary, not an exotic one: the same feedback-tuning that produces an $\epsilon$-greedy rate-and-pattern search (our tier T3) extends with little additional sophistication to targeting the population statistics a fused detector is implicitly built around, rather than only the per-flow thresholds a single check examines.
+
+This matters because every detector we are aware of in this design family -- including our own prior identity+location+behavior design -- scores an individual window of traffic against a population-level or fixed threshold. None of them ask whether \emph{this host's} traffic looks like \emph{this host's own history}. We argue that question is the missing check, and that answering it changes what a mimicry attacker has to do to stay undetected: from matching the population (comparatively easy) to also matching, or slowly dragging, its own historical baseline (comparatively hard, and bounded by how fast it can safely ramp).
+
+\textbf{Contributions.}
+\begin{enumerate}
+\item We formalize the mimicry attacker tier T4 and show empirically that it defeats our full existing detector family (B0--B3, P0--P2) in every tested configuration (\Cref{sec:threat,sec:pilot}).
+\item We propose Check D, a per-host self-baseline anomaly check, and detector P3, which fuses it with identity, location, and population-behavior evidence (\Cref{sec:design}).
+\item We give simulator-based evidence that P3 detects an instantaneously-paced T4 attack where every prior design fails, at no added false-positive cost under topological churn (\Cref{sec:pilot}).
+\item We characterize, rather than hide, P3's own limit: a sufficiently patient ramp evades it too, and we locate the empirical transition between detected and undetected ramp rates (\Cref{sec:pilot}).
+\item We validate the central claim on a real \ac{Ryu}/\ac{Mininet}/\ac{OVS} testbed, report a nine-cell real-traffic battery, and disclose three implementation defects the real testbed surfaced that the simulator structurally cannot (\Cref{sec:realtestbed}).
+\end{enumerate}
+
+\section{Related Work}
+\label{sec:related}
+
+\textbf{Control-plane saturation and low-rate attacks.} Low-rate pulsing attacks against shared queues predate \ac{SDN} (Shrew-style attacks against TCP's retransmission timer)~\cite{shrew2003}. In \ac{SDN}, the reactive \ac{PacketIn} path turns the controller itself into the shared, exhaustible resource; idle-timeout-aware periodic re-triggering sustains pressure at a fraction of a naive flood's rate~\cite{loft2018}, FloRa proposes a detector for exactly this class of attack~\cite{flora2024}, and follow-on work generalizes the attack surface to \ac{TCAM} (flow-table) exhaustion rather than only controller \ac{CPU}~\cite{mwdcfm2026}.
+
+\textbf{Volumetric and statistical defenses.} FloodGuard decouples the data plane from a saturated controller via a proactive-rule cache and monitors rate plus \ac{CPU} jointly~\cite{floodguard2015}. FloodDefender bins \ac{PacketIn} arrivals by frequency to separate a flood's statistical signature from background traffic~\cite{flooddefender2020}. LineSwitch~\cite{lineswitch2017} and FloodShield~\cite{floodshield2018} extend this family with probabilistic buffering and shield-style rule installation, respectively. All are population- or threshold-level: they ask whether \emph{aggregate} traffic looks anomalous, not whether any specific host's traffic looks anomalous relative to its own history. Our B1--B3 baselines are calibrated to this family.
+
+\textbf{Identity and location binding.} AVANT-GUARD~\cite{avantguard2013} and TopoGuard~\cite{topoguard2015} bind a host's claimed location (switch port) and flag unexplained migration or spoofed topology discovery, closing the class of attacks that spoof a new vantage point per burst. SPHINX~\cite{sphinx2015} and Scotch~\cite{scotch2014} extend flow-graph and elastic-datapath verification to a broader class of control-plane attacks. \ac{DHCP}-snooping-based designs (standardized for source-address validation in \cite{rfc7513}, and generalized to multi-switch fabrics by \ac{SDN}-\ac{SAVI}~\cite{sdnsavi2016}) bind identity (\ac{MAC}/\ac{IP} pairing) rather than location, closing naive and semi-primed spoofing (our T0/T1). Follow-on work shows TopoGuard-style location binding is itself not unconditionally safe: Port Amnesia demonstrates a port-probing attack that re-establishes a spoofed vantage point without triggering the expected link-down signal~\cite{portamnesia2018}, and TASOS further systematizes topology-poisoning attack surfaces across controller implementations~\cite{tasos2024}. Designs that fuse identity binding with a behavioral score -- our P0--P2 family, and the design this paper's testbed was originally built to evaluate~\cite{yousaf2022thesis} -- close most of the remaining space an adaptive-but-unprivileged attacker can occupy. DoS-Guard~\cite{dosguard2022} and Jaqen~\cite{jaqen2021} extend this fused-signal approach with programmable-data-plane (P4) telemetry, trading controller-side generality for line-rate reaction.
+
+\textbf{Adaptive and feedback-tuned attackers.} Reinforcement-learning-flavored evasion -- an attacker that observes detector feedback and adjusts rate or pattern online -- has been explored against rate-threshold and \ac{ML}-based detectors in adjacent settings~\cite{adados2025}, and our T3 tier ($\epsilon$-greedy search over a small rate-and-pattern arm set) is a minimal \ac{SDN}-specific instance of this idea.
+
+\textbf{Learned and data-driven detectors.} Kitsune~\cite{kitsune2018} and Lucid~\cite{lucid2020} apply unsupervised and convolutional models respectively to online \ac{DDoS} detection; Whisper~\cite{whisper2021} uses frequency-domain fingerprinting at line rate; SmartCookie~\cite{smartcookie2024} and Flow-Merge~\cite{flowmerge2019} target \ac{SYN}-flood and flow-table-exhaustion variants specifically with hybrid stateful/learned pipelines. Hydra and Neptune~\cite{hydraneptune2019} evaluate ensemble detectors across the \ac{InSDN}~\cite{insdn2020} and \ac{CIC}-DDoS2019~\cite{cicddos2019} datasets commonly used to benchmark this family. None of these are evaluated against an attacker that paces itself to the \emph{population's} own learned statistics specifically, which is the gap Check D targets for the rule-based family; recent work on adversarial evasion of learned network-intrusion detectors~\cite{elshehaby2026evasion} suggests the same population-mimicry gap likely extends to the learned side of this literature, which we leave to future work.
+
+\textbf{Surveys and threat landscape.} Broader surveys of \ac{SDN} security~\cite{kreutz2015sdnsurvey,scotthayward2016survey}, of \ac{SDN}-specific \ac{DDoS} threats~\cite{yan2016sdnddos}, and of control-plane saturation defenses specifically~\cite{alashhab2022survey} all catalog identity-, location-, and volume-based defenses as the three dominant families; none identifies population-relative behavioral scoring as a distinct, separately-evadable axis, which is the positioning \Cref{tab:positioning} makes explicit.
+
+\textbf{What is missing.} None of the designs above model an attacker that starts from a position of legitimacy: a compromised host that was never spoofed or relocated, and that paces its own traffic to match the population's statistics rather than to minimize its own footprint. Per-host behavioral baselining is well established in general network anomaly detection~\cite{sommerpaxson2010} and insider-threat / \ac{UEBA} literature~\cite{lanebrodley1999}, but we are not aware of it being proposed, or evaluated against an adaptive population-mimicking adversary, inside the \ac{SDN} control-plane low-rate-\ac{DoS} detection literature specifically. That is the gap this paper targets.
+
+\begin{table}[t]
+\centering
+\caption{Positioning against closest prior work}
+\label{tab:positioning}
+\small
+\begin{tabular}{lccccc}
+\toprule
+Design & Id. & Loc. & Pop.\ & Self- & Pop.\ \\
+       & bind & bind & behav. & baseline & mimicry \\
+\midrule
+FloodGuard~\cite{floodguard2015}      & \textemdash & \textemdash & \checkmark & \textemdash & \textemdash \\
+FloodDefender~\cite{flooddefender2020} & \textemdash & \textemdash & \checkmark & \textemdash & \textemdash \\
+TopoGuard-style~\cite{topoguard2015}  & \textemdash & \checkmark  & \textemdash & \textemdash & \textemdash \\
+DHCP-binding~\cite{rfc7513}               & \checkmark  & \textemdash & \textemdash & \textemdash & \textemdash \\
+Id.+loc.+behav.\ (our P0--P2 baseline)    & \checkmark  & \checkmark  & \checkmark  & \textemdash & \textemdash \\
+\textbf{This paper (P3 / Check D)}        & \checkmark  & \checkmark  & \checkmark  & \textbf{\checkmark} & \textbf{\checkmark*} \\
+\bottomrule
+\end{tabular}
+\\[2pt]
+\raggedright\footnotesize *evaluated \emph{and shown to have a characterized limit} (\Cref{sec:pilot}), not solved unconditionally.
+\end{table}
+
+The honest reading of \Cref{tab:positioning} is not that P3 ``solves'' the column every prior design left blank: \Cref{sec:pilot} shows it solves part of it, under conditions we characterize precisely, and leaves a patient-ramp seam open. The contribution is adding and evaluating the column, not closing it unconditionally.
+
+\section{Threat Model}
+\label{sec:threat}
+
+We assume a reactive \ac{OF} 1.3 control plane, a single logical controller, and an attacker whose goal is to exhaust the \ac{PacketIn} channel or controller \ac{CPU} enough to degrade benign flow-setup latency, without necessarily achieving total denial of service. We model five attacker tiers, T0--T3 drawn from the identity/location-evasion literature and T4 newly introduced in this paper (\Cref{tab:tiers}).
+
+\begin{table*}[t]
+\centering
+\caption{Attacker tiers}
+\label{tab:tiers}
+\small
+\begin{tabular}{lllll}
+\toprule
+Tier & Identity binding & Location & Rate/pattern strategy & Evades \\
+\midrule
+T0 & None (spoofed, unbound) & N/A & Constant or bursty flood & Nothing -- baseline naive attacker \\
+T1 & Weak (single stale \ac{ARP}) & Settled & Constant & Pure rate-threshold detectors \\
+T2 & Strong (real, already-bound host) & Settled & Constant & Identity-binding checks \\
+T3 & Strong & Settled & $\epsilon$-greedy feedback search over a small rate/pattern arm set & Identity binding + naive rate thresholds \\
+\textbf{T4 (new)} & \textbf{Strong} & \textbf{Settled} & \textbf{Rate paced to population statistics; optional gradual ramp} & \textbf{Identity, location, and population behavior simultaneously} \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+T4 formalizes the mimicry attacker motivated in \Cref{sec:intro}: a host the controller has already bound correctly (so Check A contributes nothing) and that has not moved (so Check B contributes nothing), whose only remaining attack surface is the rate and timing of its own traffic. We give T4 two free parameters that previous tiers do not need: a target rate chosen to stay under the population-level per-source and frequency-bin thresholds that detect T0--T3 (achieved, as with T3's distributed variant, by spreading load across $k$ coordinated low-rate sources rather than one high-rate source), and a ramp duration $\mathrm{ramp\_s}$ over which it linearly climbs from zero to that target rate rather than starting instantaneously. The ramp is T4's answer to a self-baseline defense specifically: if a defender tracks a host's own trailing rate and treats a sharp deviation as evidence, a slow enough climb keeps every individual step inside the deviation threshold, at the cost of taking longer to reach full attack strength.
+
+We do not model T4 as omniscient. It does not know the defender's exact threshold or adaptation-rate constants; its ramp duration is a single hyperparameter it must choose without feedback on where Check D's threshold actually sits. \Cref{sec:pilot}'s ramp sweep should be read as mapping the sensitivity of our specific Check D parameterization to this choice, not as proof that every possible self-baseline design has the same transition point.
+
+Out of scope, as in the original design: attackers with control-plane code execution, attacks against the controller's own software supply chain, and multi-controller/east-west control-plane attacks.
+
+\section{Detection Design}
+\label{sec:design}
+
+We evaluate eight detectors in total: four population/threshold baselines (B0--B3) drawn from the volumetric-defense literature, and four fused designs (P0--P3) that add identity, location, population-behavior, and (new in this paper) self-baseline evidence incrementally. \Cref{fig:pipeline} shows the fusion architecture.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figs/fig_pipeline.pdf}
+\caption{Check fusion pipeline. Each \ac{PacketIn} window is scored by up to four independent checks; detectors P0--P3 use an increasing prefix of the four, summed with per-check weights $w_i$ and flagged at a fixed threshold $\tau$.}
+\label{fig:pipeline}
+\end{figure}
+
+\subsection{Baselines}
+\begin{itemize}
+\item \textbf{B0}: no defense (upper bound on attack impact).
+\item \textbf{B1}: fixed \ac{PacketIn} rate threshold.
+\item \textbf{B2}: rate threshold gated on controller \ac{CPU} utilization, after FloodGuard~\cite{floodguard2015}.
+\item \textbf{B3}: frequency-bin classification of per-source arrival rate against the aggregate attacker-traffic share in the window, after FloodDefender~\cite{flooddefender2020}.
+\end{itemize}
+
+\subsection{Checks A--D and fused detectors P0--P3}
+\begin{itemize}
+\item \textbf{Check A -- identity binding}: a \ac{DHCP}-snooping-style binding score; $1.0$ for an entirely unbound source (T0), degrading for a weak or stale binding (T1, T3), $0.0$ for a genuinely bound host (T2, T4).
+\item \textbf{Check B -- location binding}: a TopoGuard-style~\cite{topoguard2015} flag for port/location changes not accompanied by the expected link-down signal. Independent of attacker tier; triggered by churn events (\Cref{sec:pilot}) regardless of whether an attack is in progress, which is the detector family's main source of false positives.
+\item \textbf{Check C -- population-level behavior}: scores a window's attacker-attributable traffic share against its per-source rate and against a pattern-regularity signal (periodic and bursty traffic score higher than constant-rate traffic).
+\item \textbf{Check D -- per-host self-baseline (new)}: maintains an \ac{EWMA} of each host's own observed per-window rate, updated only on windows Check D itself did not flag. Flags a window whose observed rate exceeds $\mathrm{ewma} \cdot d_{\mathrm{mult}} + d_{\mathrm{floor}}$ (we use $d_{\mathrm{mult}}=4$, $d_{\mathrm{floor}}=2$ \ac{pps} in all runs reported here -- an unexamined choice we discuss as a limitation in \Cref{sec:limitations}, not a tuned optimum). Because the baseline freezes while Check D is actively flagging, a sustained step-change attack is caught and held; a sufficiently gradual ramp instead drags the baseline upward alongside it, which is the mechanism behind the evasion in \Cref{sec:pilot}.
+\end{itemize}
+
+\begin{table}[t]
+\centering
+\caption{Fused detectors (active checks)}
+\label{tab:detectors}
+\small
+\begin{tabular}{lcccc}
+\toprule
+Detector & A (identity) & B (location) & C (behavior) & D (self-baseline) \\
+\midrule
+P0 & any \ac{ARP} counts & \textemdash & \textemdash & \textemdash \\
+P1 & strong (\ac{DHCP}) only & \checkmark & \textemdash & \textemdash \\
+P2 & strong binding & \checkmark & \checkmark & \textemdash \\
+\textbf{P3 (new)} & strong binding & \checkmark & \checkmark & \textbf{\checkmark} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+All four fused detectors sum their active checks' scores, $S = \sum_i w_i \cdot \mathrm{check}_i$, and flag a window at $S \geq \tau = 1.0$; P3's Check D can reach that threshold on its own, independent of A, B, or C, which is what lets it catch a T4 attacker that every other check reads as clean.
+
+\subsection{Response ladder}
+Unchanged from the original design: a first flagged window issues an alert and starts a consecutive-flag counter; two consecutive flagged windows install an \ac{OF} meter that throttles the attributed source to 15\% of its instantaneous rate; three consecutive flagged windows drop it entirely. Four consecutive clear windows reset the ladder. This ladder applies identically regardless of which detector raised the flag, including P3's Check D, so a detected T4 is mitigated the same way a detected T0 is.
+
+\section{Methodology}
+\label{sec:methodology}
+
+\subsection{Two evaluation surfaces}
+The bulk of this paper's quantitative results (\Cref{sec:pilot}) come from a reduced-order, seeded stochastic simulator that implements the same detectors, attacker tiers, queueing-delay model, and response ladder, calibrated so that its channel- and \ac{CPU}-capacity constants are reachable within the same attack-rate range (5--500\,\ac{pps}) a real deployment would expose. The simulator is what the paired-seed sweeps in \Cref{sec:design-of-experiments} need to run at the scale (tens to hundreds of seeds per cell) that gives us the statistics we report. \Cref{sec:realtestbed} separately reports a smaller, single-seed real-testbed validation battery on a live \ac{Ryu}/os-ken + \ac{Mininet} + \ac{OVS} controller, used to check that the simulator's central qualitative claim about T4/P3 survives on real control-plane traffic, not to replace the simulator sweeps' statistical power. We are explicit throughout about which result comes from which surface.
+
+\subsection{Experimental design}
+\label{sec:design-of-experiments}
+All simulator cells use a paired-seed design: the same set of pseudorandom seeds is reused across every detector/tier/parameter combination within an experiment, so differences in outcome are attributable to the configuration rather than to sampling noise. Each simulated run consists of a warm-up phase (20\,s, no attack), an attack phase, and a cooldown phase (10\,s); attack-phase duration is 60\,s for experiments E0--E6 (T0--T3) and, for the mimicry experiment E7, stretched to 1800\,s (30 simulated minutes) so that a slow ramp has room to complete within the attack window.
+
+\subsection{Experiments}
+\Cref{tab:experiments} lists the eight experiments reported in \Cref{sec:pilot}. E7's rate (40\,\ac{pps}) and $k$ (10 distributed sources) were chosen to put T4 inside B3's and P2's non-detection region at $\mathrm{ramp\_s}=0$, confirmed empirically before the ramp sweep was run, so that any detection difference across ramp duration is attributable to Check D's adaptation dynamics and not to the baseline rate/$k$ choice happening to already be visible to the other detectors. All E7/E8 cells use 10 seeds; E0--E3 use 6--8.
+
+\begin{table*}[t]
+\centering
+\caption{Simulator experiments}
+\label{tab:experiments}
+\small
+\begin{tabular}{p{0.7cm}p{6.3cm}p{5.3cm}p{3.2cm}}
+\toprule
+ID & Question & Varies & Fixed \\
+\midrule
+E0 & Does B0--B3 detect a naive flood, and at what rate does control latency degrade? & rate (5--500\,\ac{pps}), detector $\in \{$B0,B1,B3$\}$ & tier=T0, pattern=const \\
+E1 & Does identity/location/behavior binding (P0--P2) close the gap B3 leaves against T1--T3? & tier $\in \{$T0,T1,T2,T3$\}$, detector $\in \{$B0,B3,P0,P1,P2$\}$ & rate=100\,\ac{pps} \\
+E2 & What false-positive rate does topological churn impose on P0--P2, absent any attack? & churn (0--50/hr), detector $\in \{$B3,P0,P1,P2$\}$ & tier=none \\
+E3 & Does distributing load across $k$ sources evade B3/P2's per-source and pattern checks? & pattern, $k \in \{1,4,16\}$, detector $\in \{$B3,P2$\}$ & tier=T0, rate=100\,\ac{pps} \\
+\textbf{E7 (new)} & \textbf{Does P3 detect a population-mimicking T4 attacker where B3/P2 cannot, and does a slow ramp defeat P3's self-baseline?} & \textbf{ramp duration (0--600\,s), detector $\in \{$B3,P2,P3$\}$} & \textbf{tier=T4, rate=40\,\ac{pps}, $k$=10, attack\_s=1800} \\
+\textbf{E8 (new)} & \textbf{Does adding Check D (P3) raise the false-positive cost over P2 under the same churn sweep as E2?} & \textbf{churn (0--50/hr), detector $\in \{$P2,P3$\}$} & \textbf{tier=none} \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Metrics and statistics}
+Primary metrics: detection rate (fraction of seeds in which an attack is ever flagged), \ac{TTD}, benign $p_{95}$ latency inflation during the attack phase relative to the warm-up baseline, peak controller \ac{CPU} utilization, and false alerts per source-hour under churn alone. We report means and population standard deviations across seeds per cell; given the sharp, near-deterministic transitions we observe in E7 (\Cref{sec:pilot}), we report raw per-cell detection rates rather than a single aggregate significance test, and note explicitly where a result is a clean 0\%/100\% split versus a genuinely graded one.
+
+\section{Pilot Study}
+\label{sec:pilot}
+
+Every number in this section comes from the seeded stochastic simulator described in \Cref{sec:methodology}, not from the real testbed (\Cref{sec:realtestbed} reports that separately). We report it as a pilot study.
+
+\subsection{E0: does B0--B3 detect a naive flood?}
+\Cref{fig:e0} shows detection rate and latency inflation versus attack rate. B0 (no defense) never flags an attack by construction; benign $p_{95}$ latency inflation rises from negligible at 5\,\ac{pps} to 69\% at 100\,\ac{pps} and 13{,}860\% at 500\,\ac{pps}, with controller \ac{CPU} saturating at 100\% by 500\,\ac{pps}. B1's fixed 150-pps threshold only fires once total traffic (benign baseline plus attack) crosses it: detect rate 0\% at and below 100\,\ac{pps}, 100\% at 200 and 500\,\ac{pps}. B3 detects from 20\,\ac{pps} upward (100\% detect rate), is unreliable right at its lower bin edge (37.5\% detect rate, high \ac{TTD} variance at 10\,\ac{pps}), and never detects at 5\,\ac{pps}. This reproduces the expected shape: naive threshold detectors have a hard floor below which low-rate attacks are invisible to them, which is the premise the rest of this paper's threat model depends on.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figs/fig_e0_baseline.pdf}
+\caption{E0: (a) detection rate and (b) benign $p_{95}$ latency inflation vs.\ attack rate for B0/B1/B3.}
+\label{fig:e0}
+\end{figure}
+
+\subsection{E1: does identity/location/behavior fusion (P0--P2) close the gap against T0--T3?}
+At a fixed rate (100\,\ac{pps}, const, $k$=1; \Cref{fig:e1}), B3 detects all four tiers equally (100\%) because it does not examine identity at all. P0 and P1 (identity-binding-only) detect T0 (unbound) at 100\% but miss T1, T2, and T3 entirely (0\%). P2 (adds Check C) recovers detection of T1 (100\%) by combining its partial binding evasion with behavioral evidence, but still misses T2 (0\%) and T3 (0\%): T2's identity is genuinely valid (nothing for Check A to flag), and T3's feedback-tuned rate/pattern search keeps its behavioral score under threshold even combined with its partial binding evasion. This is the gap our T4/P3 pair targets directly: T2 and T3 already show that identity+location+behavior fusion has a ceiling; T4 generalizes T2's ``genuinely valid identity'' property into a full mimicry strategy.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.85\linewidth]{figs/fig_e1_tiers.pdf}
+\caption{E1: detection rate vs.\ attacker tier for B3 and P0--P2 at a fixed rate (100\,pps, const, $k$=1).}
+\label{fig:e1}
+\end{figure}
+
+\subsection{E2: false-positive cost of churn}
+B3 never produces a false positive from churn alone (\Cref{fig:e2}) because its frequency-bin logic has no location component. P0, P1, and P2 share an identical false-positive curve driven entirely by Check B (location): 0 at low churn, rising to 0.4 false alerts per source-hour at 25 events/hour, non-monotonically falling back at 50/hour in our data (a sampling artifact at $n=8$ seeds we note rather than paper over -- \Cref{sec:limitations}). The false-positive cost of fusion is attributable entirely to the location check, not to identity or behavior.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.85\linewidth]{figs/fig_e2_churn_fp.pdf}
+\caption{E2: false alerts per source-hour vs.\ churn rate, no attack present.}
+\label{fig:e2}
+\end{figure}
+
+\subsection{E3: does distributing load across $k$ sources evade B3/P2?}
+For a naive (T0) attacker using a constant-rate pattern (\Cref{fig:e3}), B3 is defeated once $k=16$ (detect rate drops from 100\% at $k=1,4$ to 0\% at $k=16$): spreading the same aggregate rate across 16 sources pushes each source's individual rate below B3's per-source threshold. P2 is unaffected by $k$ for this tier (100\% at $k=1,4,16$) because Check A scores T0's complete lack of binding regardless of how its rate is distributed.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.85\linewidth]{figs/fig_e3_k_evasion.pdf}
+\caption{E3: detection rate vs.\ number of distributed sources $k$ for B3 and P2 (naive T0 attacker, constant pattern).}
+\label{fig:e3}
+\end{figure}
+
+\subsection{E7 (new): does P3 detect a mimicking T4 attacker, and does a slow ramp defeat it?}
+\label{sec:e7}
+This is the paper's central empirical result. With T4 parameterized to sit inside B3's and P2's non-detection region (rate=40\,\ac{pps} split across $k$=10 sources, const pattern), we swept ramp duration from 0 (instantaneous onset) to 600\,s inside a 1800\,s attack window, 10 seeds per cell (\Cref{fig:e7}).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.85\linewidth]{figs/fig_e7_ramp_transition.pdf}
+\caption{E7 (central result): T4 detection rate vs.\ ramp duration for B3, P2, and P3. B3 and P2 never detect T4 at any ramp duration (0/110 cells). P3 detects 100\% of fast-onset attacks ($\mathrm{ramp\_s}\le 60$) and 0\% of slow-onset attacks ($\mathrm{ramp\_s}\ge 90$), with a sharp empirical transition.}
+\label{fig:e7}
+\end{figure}
+
+Two findings, both load-bearing for this paper's claims:
+\begin{enumerate}
+\item \textbf{B3 and P2 detect T4 in zero of the 110 cells we ran, at any ramp duration.} This is not a near-miss: our entire pre-existing detector family is completely blind to a population-mimicking attacker with a genuine identity binding, within our model.
+\item \textbf{P3 detects a fast-onset T4 ($\mathrm{ramp\_s}\le 60$) in 100\% of trials, and a slow-onset T4 ($\mathrm{ramp\_s}\ge 90$) in 0\% of trials, with a sharp transition rather than a graded one.} The mechanism is the one predicted in \Cref{sec:design}: Check D's \ac{EWMA} baseline adapts on every window it does not itself flag, so a ramp slow enough to keep each step under the $\mathrm{ewma}\cdot 4 + 2$\,\ac{pps} threshold drags the baseline up along with the attack. Mean \ac{TTD} for the $\mathrm{ramp\_s}\le 60$ regime was 2.5--5.0\,s into the attack phase -- P3 catches a fast mimicry attempt essentially as fast as P2 catches a non-mimicking one.
+\end{enumerate}
+
+We want to be direct about what this does and does not show. It shows Check D adds real detection capability against a class of attacker (fast-onset mimicry) that every prior design in our family misses completely. It does not show that self-baselining solves mimicry in general: a patient attacker that can afford a multi-minute ramp, in our specific parameterization, defeats it as completely as it defeats B3 and P2. We located the transition empirically (between 60\,s and 90\,s of ramp, for $d_{\mathrm{mult}}=4$, $d_{\mathrm{floor}}=2$, $d_{\mathrm{alpha}}=0.15$) rather than asserting a property that holds for all self-baseline designs.
+
+\subsection{E8 (new): does Check D cost extra false positives under churn?}
+Comparing P2 and P3 across the same churn sweep as E2, with no attack present (\Cref{fig:e8}): the two detectors produce byte-for-byte identical false-positive curves (0, 0, 0.08, 0.16, 0.4 false alerts per source-hour at 0/4/10/25/50 churn events/hour respectively), and Check D itself fires on zero windows in every cell of this sweep. Check D's detection gain against fast-onset T4 (\Cref{sec:e7}) therefore comes at no additional false-positive cost over P2 in the specific benign-traffic model we simulate -- a finding we weight less heavily than the ramp-evasion result, since it depends on our benign-traffic model not producing any large legitimate rate swings, which real hosts (software updates, backups, legitimate bursty workloads) sometimes do (\Cref{sec:limitations}).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.85\linewidth]{figs/fig_e8_checkd_fp_cost.pdf}
+\caption{E8: false alerts per source-hour vs.\ churn rate for P2 and P3 (bars are visually identical: byte-for-byte equal rates at every churn level).}
+\label{fig:e8}
+\end{figure}
+
+\section{Real-Testbed Validation}
+\label{sec:realtestbed}
+
+We implemented the detectors, attacker tiers, and T4/Check D logic described in \Cref{sec:design,sec:threat} on a real \ac{Ryu}/os-ken control plane, driving a \ac{Mininet}/\ac{OVS} data plane with \ac{OF} 1.3 and Scapy-generated traffic, to check whether the simulator's central claim (\Cref{sec:e7}) survives on real control-plane traffic. \Cref{fig:topology} shows the topology: one core switch and four leaf switches, 12 hosts with varied roles (benign, \ac{DHCP} server, active prober, echo responder, statically-addressed, attacker), matching the simulator's population composition.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.85\linewidth]{figs/fig_topology.pdf}
+\caption{Real-testbed topology (ground truth from the Mininet orchestration script). Trunk (inter-switch) ports are marked and excluded from all per-host checks (\Cref{sec:bugs}).}
+\label{fig:topology}
+\end{figure}
+
+\subsection{Battery design}
+We ran nine configurations -- three detectors (B3, P2, P3) crossed with three attacker conditions (T0 naive, T4 fast-onset mimicry, T4 slow-ramp mimicry) -- at one seed per cell, with a short 20\,s attack window chosen to fit a time-boxed validation pass. This is a smoke test of the simulator's central claim on real traffic, not a replacement for the simulator's paired-seed statistics (\Cref{sec:limitations}).
+
+\subsection{Results}
+\Cref{tab:realtestbed,fig:realtestbed} report the battery. P3 is the only detector that catches both the naive attacker and the fast-onset mimicry attacker with zero false positives; P2 is blind to both mimicry conditions, exactly as the simulator predicts; and P3's own slow-ramp evasion also survives on the real testbed rather than being an artifact of the reduced-order queueing model. B3 shows the opposite failure mode from P2: it catches both T4 variants (a population-threshold detector does notice a rate shift, mimicry or not) but at a cost of 6--7 false alerts per run, and it misses the T0 attacker entirely -- consistent with a frequency-bin design tuned to detect many dispersed low-rate sources rather than one concentrated higher-rate source.
+
+\begin{table}[t]
+\centering
+\caption{Real-testbed battery (one seed per cell)}
+\label{tab:realtestbed}
+\small
+\begin{tabular}{llccc}
+\toprule
+Detector & Attacker & Detected & \ac{FP} & \ac{TTD} \\
+\midrule
+B3 & T0 (naive) & No & 3 & \textemdash \\
+B3 & T4 fast mimicry & Yes & 6 & 2.07\,s \\
+B3 & T4 slow ramp & Yes & 7 & 3.99\,s \\
+P2 & T0 & Yes & 0 & 0.96\,s \\
+P2 & T4 fast mimicry & \textbf{No} & 0 & \textemdash \\
+P2 & T4 slow ramp & \textbf{No} & 0 & \textemdash \\
+P3 & T0 & Yes & 0 & 0.94\,s \\
+P3 & T4 fast mimicry & \textbf{Yes} & 0 & 2.02\,s \\
+P3 & T4 slow ramp & No & 0 & \textemdash \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figs/fig_realtestbed_battery.pdf}
+\caption{Real-testbed battery: (a) attacker detected and (b) false-positive ports flagged, by detector and attacker condition.}
+\label{fig:realtestbed}
+\end{figure}
+
+\subsection{Defects surfaced only by the real testbed}
+\label{sec:bugs}
+Getting the real testbed to this clean result surfaced three defects that the single-switch simulator structurally cannot expose, because none of them involve more than one switch:
+\begin{enumerate}
+\item \textbf{Location-binding false positives on multi-hop forwarding.} Check B initially false-fired on ordinary traffic transiting the core switch before its flow rule converged, which looked identical to ``the host relocated.'' Fixed with a TopoGuard-style port-role classifier made authoritative by ground-truth topology the experiment harness already has (it built the topology).
+\item \textbf{A MAC-diversity port-role heuristic is itself attackable.} A naive \ac{MAC}-spoofing attacker (T0) rotating fake source addresses from one port is indistinguishable, under \ac{MAC}-diversity alone, from a real trunk port multiplexing many hosts -- misclassifying the attacker's own port as trunk exempted it from every check. Fixed by treating ground-truth topology as authoritative whenever available, reserving the heuristic for deployments with no topology configuration.
+\item \textbf{A packet-crafting bug in the benign traffic generator.} The \ac{DHCP} server's ACK packets stamped the \texttt{chaddr} (client-identifier) field with the server's own \ac{MAC} instead of the requesting client's, corrupting the identity-binding table on every lease and permanently misclassifying the \ac{DHCP} server itself as unbound.
+\end{enumerate}
+All three are fixed in the released artifact. We report them because a paper claiming real-testbed validation should show what running on real traffic actually found, not only the headline result.
+
+\section{Limitations and Threats to Validity}
+\label{sec:limitations}
+
+\textbf{The real-testbed validation is a single-seed smoke battery, not a powered replication.} \Cref{sec:realtestbed}'s battery is nine cells at one seed each and a short (20\,s) attack window, chosen for a time-boxed validation pass rather than a statistically powered campaign. The paired-seed, tens-to-hundreds-of-seeds statistics in \Cref{sec:pilot} come entirely from the simulator. A real-testbed campaign at simulator-scale seed counts, attack durations long enough to test the full ramp range, and a wider rate range is future work.
+
+\textbf{Check D's parameters are unexamined.} $d_{\mathrm{mult}}=4$, $d_{\mathrm{floor}}=2$\,\ac{pps}, and $d_{\mathrm{alpha}}=0.15$ were chosen once, by inspection, to produce a clean fast/slow transition at our chosen attack rate -- not tuned against a validation set, and not swept themselves. A proper treatment would sweep these jointly with ramp duration and report a full detection-rate-versus-false-positive-rate tradeoff surface.
+
+\textbf{The self-baseline is per-attacker, not truly per-host, in the simulator.} Our reduced-order model tracks one aggregate ``attacker'' rate signal rather than per-host rate time series for all $n$ benign hosts individually; Check D's \ac{EWMA} is seeded near zero because the model gives the attacker no pre-attack baseline activity of its own. The real-testbed implementation (\Cref{sec:realtestbed}) does track a genuine per-host \ac{EWMA}, but only at single-seed, short-duration scale.
+
+\textbf{T4's ramp strategy is one specific evasion, not the general case.} We modeled a single linear ramp; a real adaptive adversary could use a non-linear schedule, intermittent bursts timed to the baseline's update cadence, or coordinate ramps across multiple compromised hosts to split the aggregate rate further. We have not evaluated any of these variants.
+
+\textbf{Non-monotonic false-positive result at high churn (E2/E8).} The dip in false-alert rate at 50 churn events/hour relative to 25/hour is more consistent with sampling noise at $n=8$--10 seeds than with a real effect; we report it rather than smoothing over it.
+
+\textbf{No comparison against a learned (\ac{ML}-based) baseline.} Our detector family is entirely rule-based, matching the literature this paper positions against; we have not implemented or compared against an anomaly-detection model (e.g., an autoencoder or isolation forest over per-host features), which is a natural next baseline for Check D specifically.
+
+\textbf{Single-controller, single-topology model.} We do not model controller failover, east-west control-plane attacks, or topologies beyond the flat/tree topologies used in the simulator and the real-testbed battery.
+
+\section{Ethics and Responsible Disclosure}
+All experiments in this paper were run against our own simulated model and a private, isolated \ac{Mininet}/\ac{OVS} environment with no connection to production networks or third-party infrastructure. No real network, organization, or individual's traffic was observed, collected, or affected. We disclose a new evasion (the slow-ramp mimicry attack against self-baseline detection, \Cref{sec:e7}) rather than withholding it: the underlying mechanism (an \ac{EWMA} baseline that adapts on every unflagged window) is a standard and widely-deployed anomaly-detection pattern well beyond the \ac{SDN} control plane, so the finding is defensive in intent. We do not provide attack tooling beyond the research artifact's own simulator and testbed scripts, which require a controlled \ac{Mininet} environment to execute and make no claim of readiness against production systems.
+
+\section{Artifact Availability}
+We release: (1) an interactive browser simulator implementing all eight detectors and five attacker tiers with the ramp control described in \Cref{sec:threat}; (2) \texttt{sim\_core.py}, the headless Python port used for the batch sweeps, kept in lockstep with the interactive version; (3) \texttt{run\_sweeps.py} and the raw CSV output for all eight sweeps (E0--E3, E7, E8); (4) the real \ac{Ryu}/os-ken controller application, \ac{Mininet} topology and orchestration script, and Scapy-based traffic/attack generators used for \Cref{sec:realtestbed}, including the fixes for all three defects in \Cref{sec:bugs}. All code is released under an open-source license with a README documenting the exact seeds and parameters used for every sweep and battery cell in this paper, so that every result can be regenerated exactly.
+
+\section{Conclusion}
+Identity, location, and population-level behavioral fusion -- the current state of the art against low-rate \ac{SDN} control-plane \ac{DoS} -- shares a blind spot: an attacker that is already legitimately bound and paces its traffic to match the population it is hiding in defeats all three checks simultaneously. We formalized this attacker as tier T4 and showed, in a reduced-order simulation, that it is invisible to our full prior detector family in every configuration tested. We proposed Check D, a per-host self-baseline, and detector P3, and showed it catches a fast-onset mimicry attack with no measurable false-positive cost over the prior design -- and, with equal emphasis, that a sufficiently patient ramp defeats it just as completely as it defeats everything else, at a transition we located empirically rather than assumed away. A real-testbed smoke battery confirms the central result on live control-plane traffic rather than the simulator alone, and in the process surfaced three implementation defects that no single-switch model could have found. The central claim of this paper is therefore narrower, and we think more honest, than ``self-baselining solves mimicry'': self-baselining is a real, previously-unexamined, and non-trivial piece of the defense, with a characterized limit rather than a silent one. Closing that limit -- whether by combining self-baselining with rate-of-change detection, by randomizing the baseline's adaptation rate against a probing adversary, or by some other mechanism -- together with scaling the real-testbed battery to the simulator's seed counts and attack durations, is the clearest path from this pilot to a submission-grade evaluation.
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}

@@ -1,0 +1,14 @@
+{
+  "detector": "B3",
+  "window_s": 2.5,
+  "eval_period_s": 1,
+  "idle_timeout": 10,
+  "mitigation": true,
+  "run_dir": "run_out",
+  "n_min": 3,
+  "port_down_window_s": 10,
+  "w": {"A": 1.0, "B": 1.0, "C": 1.0},
+  "p_tau": 1.0,
+  "ladder": {},
+  "static_bindings": {}
+}

@@ -1,0 +1,22 @@
+{
+ "n_hosts": 12,
+ "warmup_s": 8,
+ "cooldown_s": 5,
+ "cap_mbps": 10.0,
+ "window_s": 5,
+ "churn_per_hour": 0,
+ "seed": 7,
+ "detector": "B3",
+ "tier": "T4",
+ "rate": 40.0,
+ "pattern": "const",
+ "k_sources": 2,
+ "attack_s": 20,
+ "ramp_s": 0,
+ "ctrl": {
+  "d_mult": 4.0,
+  "d_floor": 2.0,
+  "d_alpha": 0.15
+ },
+ "out_dir": "./runs/battery/out_B3_T4fast"
+}

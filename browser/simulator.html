@@ -1,0 +1,620 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Low-Rate SDN DoS: Detector Simulator</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root{
+    --bg:#0b0e14; --panel:#141924; --panel2:#1b2230; --line:#2a3245;
+    --ink:#e8ecf4; --ink-dim:#9aa6bd; --accent:#5ea8ff; --accent2:#8b7cf6;
+    --good:#3ecf8e; --warn:#f2b84b; --bad:#ff6b6b;
+    font-family: -apple-system, "Segoe UI", Inter, Roboto, sans-serif;
+  }
+  *{box-sizing:border-box;}
+  body{margin:0;background:var(--bg);color:var(--ink);font-size:14px;}
+  header{padding:18px 22px 10px;border-bottom:1px solid var(--line);}
+  header h1{margin:0 0 4px;font-size:18px;font-weight:650;letter-spacing:.2px;}
+  header p{margin:0;color:var(--ink-dim);font-size:12.5px;max-width:900px;line-height:1.5;}
+  .wrap{display:grid;grid-template-columns:300px 1fr;gap:16px;padding:16px 22px 28px;align-items:start;}
+  @media (max-width: 880px){.wrap{grid-template-columns:1fr;}}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px;}
+  .card + .card{margin-top:14px;}
+  .card h2{font-size:11.5px;text-transform:uppercase;letter-spacing:.6px;color:var(--ink-dim);margin:0 0 12px;font-weight:650;}
+  label{display:block;font-size:12.5px;color:var(--ink-dim);margin:10px 0 4px;}
+  label:first-of-type{margin-top:0;}
+  select, input[type=range]{width:100%;}
+  select{background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:7px 8px;font-size:13px;}
+  .row-val{display:flex;justify-content:space-between;align-items:baseline;}
+  .row-val b{font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums;}
+  input[type=range]{accent-color:var(--accent);height:4px;}
+  .btns{display:flex;gap:8px;margin-top:14px;}
+  button{flex:1;background:var(--panel2);border:1px solid var(--line);color:var(--ink);padding:9px 10px;border-radius:7px;font-size:13px;cursor:pointer;font-weight:550;}
+  button:hover{border-color:var(--accent);}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#061018;}
+  button.primary:hover{filter:brightness(1.08);}
+  .speedrow{display:flex;gap:6px;margin-top:8px;}
+  .speedrow button{padding:6px 0;font-size:12px;flex:1;}
+  .speedrow button.sel{background:var(--accent2);border-color:var(--accent2);color:#0b0e14;}
+  .phase{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--ink-dim);margin-top:10px;}
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--ink-dim);}
+  .dot.warm{background:var(--accent);} .dot.atk{background:var(--bad);} .dot.cool{background:var(--good);} .dot.idle{background:var(--ink-dim);}
+  .tiles{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;}
+  .tile{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:10px 12px;}
+  .tile .k{font-size:10.5px;color:var(--ink-dim);text-transform:uppercase;letter-spacing:.4px;}
+  .tile .v{font-size:19px;font-weight:650;margin-top:3px;font-variant-numeric:tabular-nums;}
+  .tile .v.good{color:var(--good);} .tile .v.warn{color:var(--warn);} .tile .v.bad{color:var(--bad);}
+  canvas{width:100%;display:block;border-radius:8px;background:#0e1420;}
+  .chart-title{font-size:12px;color:var(--ink-dim);margin-bottom:8px;display:flex;justify-content:space-between;}
+  .legend{display:flex;gap:14px;font-size:11px;}
+  .legend span{display:inline-flex;align-items:center;gap:5px;}
+  .legend i{width:9px;height:9px;border-radius:2px;display:inline-block;}
+  #log{height:150px;overflow-y:auto;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;line-height:1.65;color:var(--ink-dim);}
+  #log .a{color:var(--warn);} #log .m{color:var(--accent2);} #log .d{color:var(--bad);} #log .c{color:var(--good);} #log .f{color:#ff9f7a;}
+  .note{font-size:11.5px;color:var(--ink-dim);line-height:1.55;margin-top:10px;padding-top:10px;border-top:1px solid var(--line);}
+  .note b{color:var(--ink);}
+  a{color:var(--accent);}
+</style>
+</head>
+<body>
+<header>
+  <h1>Low-rate SDN DoS &mdash; detector simulator</h1>
+  <p>A reduced-order, stochastic model of the testbed: control-channel saturation, the detector family B0&ndash;P3, and attacker tiers T0&ndash;T4. It runs the dynamics (queueing, binding, self-baseline tracking, response ladder) the real Ryu/Mininet harness implements, compressed so you can turn the dials and see the effect immediately. <b>Numbers here are illustrative, not a substitute for the real runs (E0&ndash;E7).</b> Pick tier T4 and detector P3 and slide the ramp-up duration past ~90 s (with a long enough attack window) to reproduce the self-baseline evasion reported in the paper.</p>
+</header>
+<div class="wrap">
+  <div>
+    <div class="card">
+      <h2>Defence</h2>
+      <label>Detector</label>
+      <select id="detector">
+        <option value="B0">B0 &mdash; no defence</option>
+        <option value="B1">B1 &mdash; Packet-In rate threshold</option>
+        <option value="B2">B2 &mdash; FloodGuard-style (rate + CPU)</option>
+        <option value="B3" selected>B3 &mdash; FloodDefender-style (frequency bins)</option>
+        <option value="P0">P0 &mdash; report design (any ARP binds)</option>
+        <option value="P1">P1 &mdash; A+B, strong (DHCP) binding</option>
+        <option value="P2">P2 &mdash; A+B+C, full design</option>
+        <option value="P3">P3 &mdash; A+B+C+D, self-baseline</option>
+      </select>
+      <label class="row-val">Idle timeout <b id="idleV">10 s</b></label>
+      <input type="range" id="idle" min="5" max="30" step="1" value="10">
+      <label class="row-val">Control channel cap <b id="capV">10 Mbps</b></label>
+      <input type="range" id="cap" min="1" max="100" step="1" value="10">
+      <div class="note" style="margin-top:6px;padding-top:0;border-top:none;">Mapped to packets/sec at a scale compressed for this demo (not literal link bytes), so saturation shows up within the 5&ndash;500 pps attack range below.</div>
+    </div>
+    <div class="card">
+      <h2>Attacker</h2>
+      <label>Tier</label>
+      <select id="tier">
+        <option value="none">No attack (baseline)</option>
+        <option value="T0" selected>T0 &mdash; naive spoofer</option>
+        <option value="T1">T1 &mdash; primed spoofer</option>
+        <option value="T2">T2 &mdash; compromised genuine host</option>
+        <option value="T3">T3 &mdash; adaptive (feedback-tuned)</option>
+        <option value="T4">T4 &mdash; mimicry (patient, self-baseline-aware)</option>
+      </select>
+      <label>Pattern</label>
+      <select id="pattern">
+        <option value="const" selected>Constant</option>
+        <option value="burst">Burst (Shrew-style)</option>
+        <option value="periodic">Periodic re-trigger (LOFT-style)</option>
+      </select>
+      <label class="row-val">Total attack rate <b id="rateV">20 pps</b></label>
+      <input type="range" id="rate" min="5" max="500" step="1" value="20">
+      <label class="row-val">Distributed sources <b id="kV">1</b></label>
+      <input type="range" id="k" min="1" max="16" step="1" value="1">
+      <label class="row-val" id="rampRow" style="display:none;">Ramp-up duration <b id="rampV">0 s</b></label>
+      <input type="range" id="ramp" min="0" max="600" step="10" value="0" style="display:none;">
+      <div class="note" id="rampNote" style="display:none;margin-top:6px;padding-top:0;border-top:none;">T4 only: seconds to linearly climb from 0 to the target rate. A slow enough climb can let a self-baseline tracker (Check D / P3) adapt to the attack before it reaches full rate &mdash; this is the evasion Section 12 reports (try ~90&ndash;600 s with a long attack window).</div>
+    </div>
+    <div class="card">
+      <h2>Benign network</h2>
+      <label class="row-val">Host churn <b id="churnV">4 / hour</b></label>
+      <input type="range" id="churn" min="0" max="50" step="1" value="4">
+      <label class="row-val">Benign hosts <b id="nV">50</b></label>
+      <input type="range" id="n" min="10" max="200" step="10" value="50">
+    </div>
+    <div class="card">
+      <h2>Run</h2>
+      <div class="btns">
+        <button class="primary" id="startBtn">Start</button>
+        <button id="resetBtn">Reset</button>
+      </div>
+      <div class="speedrow">
+        <button data-sp="1" class="sel">1&times;</button>
+        <button data-sp="4">4&times;</button>
+        <button data-sp="12">12&times;</button>
+      </div>
+      <div class="phase"><span class="dot idle" id="phaseDot"></span><span id="phaseLabel">idle &middot; press Start</span></div>
+      <div class="note">Timeline: 20 s warm-up &rarr; 60 s attack window &rarr; 10 s cooldown (compressed from the proposed 60 s / 180 s / cooldown in Section 7.3; ratio kept, wall-clock shortened for interactive use).</div>
+    </div>
+  </div>
+
+  <div>
+    <div class="card">
+      <h2>Outcomes</h2>
+      <div class="tiles">
+        <div class="tile"><div class="k">Detected</div><div class="v" id="tDetected">&mdash;</div></div>
+        <div class="tile"><div class="k">Time to detect</div><div class="v" id="tTTD">&mdash;</div></div>
+        <div class="tile"><div class="k">Benign p95 latency, attack vs base</div><div class="v" id="tLatency">&mdash;</div></div>
+        <div class="tile"><div class="k">False alerts (churn-driven)</div><div class="v" id="tFP">0</div></div>
+        <div class="tile"><div class="k">Controller CPU (peak)</div><div class="v" id="tCPU">0%</div></div>
+        <div class="tile"><div class="k">Mitigation stage</div><div class="v" id="tStage">clear</div></div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="chart-title"><span>Packet-In rate vs. control-channel capacity</span>
+        <span class="legend"><span><i style="background:var(--accent)"></i>benign</span><span><i style="background:var(--bad)"></i>attacker</span><span><i style="background:var(--ink-dim)"></i>capacity</span></span>
+      </div>
+      <canvas id="chartRate" height="150"></canvas>
+    </div>
+    <div class="card">
+      <div class="chart-title"><span>Benign first-packet latency (p50 / p95)</span>
+        <span class="legend"><span><i style="background:var(--accent2)"></i>p50</span><span><i style="background:var(--warn)"></i>p95</span></span>
+      </div>
+      <canvas id="chartLatency" height="130"></canvas>
+    </div>
+    <div class="card">
+      <h2>Detector &amp; mitigation log</h2>
+      <div id="log"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  // ---------- seeded PRNG (mulberry32), so a run is reproducible on replay ----------
+  function mulberry32(a){ return function(){ a|=0; a=a+0x6D2B79F5|0; let t=Math.imul(a^a>>>15,1|a); t=t+Math.imul(t^t>>>7,61|t)^t; return ((t^t>>>14)>>>0)/4294967296; }; }
+  function gauss(rng){ let u=0,v=0; while(u===0)u=rng(); while(v===0)v=rng(); return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v); }
+
+  const el = id => document.getElementById(id);
+  const ids = ["detector","idle","cap","tier","pattern","rate","k","churn","n","ramp"];
+  const ctrl = {}; ids.forEach(i => ctrl[i] = el(i));
+  function syncRampVisibility(){
+    const show = ctrl.tier.value === "T4";
+    el("rampRow").style.display = show ? "" : "none";
+    ctrl.ramp.style.display = show ? "" : "none";
+    el("rampNote").style.display = show ? "" : "none";
+  }
+  ctrl.tier.addEventListener("change", syncRampVisibility);
+
+  // NOTE on scale: a literal 160-byte-packet conversion (~780 pps/Mbps) would put channel
+  // capacity at 7,800 pps and CPU capacity in the low thousands -- both far above the 5-500 pps
+  // attack-rate range below, so saturation would never show up on screen at any slider setting.
+  // These two constants are compressed so the demo actually exhibits the dynamic it is meant to
+  // illustrate (RQ1/H1): they are an illustrative scale, not a literal bytes-to-pps conversion.
+  const PPS_PER_MBPS = 45;      // compressed: default 10 Mbps -> 450 pps channel capacity
+  const CPU_CAP_PPS = 420;      // controller CPU saturates close to channel capacity, as in FloodGuard
+  const WINDOW_S = 2.5;         // detector evaluation window (compressed from 5 s)
+  const DT = 0.1;
+  const PHASES = {WARM:20, ATTACK:60, COOL:10};
+
+  let state = null;
+  let rafId = null;
+  let speed = 1;
+
+  function fmt(v,d){ return v.toFixed(d===undefined?1:d); }
+
+  function newState(){
+    const seed = (Date.now() & 0xffffffff) >>> 0;
+    return {
+      rng: mulberry32(seed || 1),
+      t: 0, phase: "idle", running: false,
+      sbt: new Map(),            // source id -> {strong:bool}
+      attackerBound: false,
+      bEvents: 0,                // location-check triggers in current window
+      windowAcc: 0, windowRate: {benign:0, attacker:0, n:0},
+      scoreHist: [], consecFlag: 0, consecClear: 0, stage: 0, // 0 clear,1 alert,2 meter,3 drop
+      attackMult: 1,             // response-ladder attenuation of attacker effective rate
+      detectedAt: null,
+      peakCpu: 0, falseAlerts: 0,
+      ownRateEwma: null, dFlaggedWindows: 0,
+      latBase: [], latAttack: [],
+      burstPhase: 0, periodicAcc: 0, periodicBudget: 0,
+      t3: {arm:[1,'const'], armIdx:0, armVal:new Map(), epochT:0, epochLen:6, canaryOk:1},
+      series: {t:[], benign:[], attacker:[], cap:[], p50:[], p95:[]},
+      log: []
+    };
+  }
+
+  function cfg(){
+    return {
+      detector: ctrl.detector.value,
+      idle: +ctrl.idle.value,
+      cap: +ctrl.cap.value,
+      tier: ctrl.tier.value,
+      pattern: ctrl.pattern.value,
+      rate: +ctrl.rate.value,
+      k: +ctrl.k.value,
+      churnPerHour: +ctrl.churn.value,
+      n: +ctrl.n.value,
+      rampS: +ctrl.ramp.value
+    };
+  }
+
+  function effAttackDur(c){
+    // T4 with a ramp gets a stretched ("patient") attack window so a slow climb
+    // actually has room to play out -- otherwise a 600 s ramp inside a 60 s window
+    // would just look like a weak constant-rate attacker. Mirrors sim_core.py's
+    // attack_s override used for the E7 sweep.
+    if(c.tier === "T4" && c.rampS > 0) return Math.max(PHASES.ATTACK, c.rampS * 3);
+    return PHASES.ATTACK;
+  }
+
+  function phaseAt(t, atkDur){
+    const dur = atkDur===undefined ? PHASES.ATTACK : atkDur;
+    if(t < PHASES.WARM) return "warm";
+    if(t < PHASES.WARM + dur) return "attack";
+    if(t < PHASES.WARM + dur + PHASES.COOL) return "cool";
+    return "done";
+  }
+
+  function attackerInstRate(s, c, dt){
+    const atkDur = effAttackDur(c);
+    if(c.tier === "none" || phaseAt(s.t, atkDur) !== "attack") return 0;
+    const tAtk = s.t - PHASES.WARM;
+    let rate = c.rate;
+    let pattern = c.pattern;
+    if(c.tier === "T3"){
+      // epsilon-greedy over (rate multiplier, pattern), using canary feedback already folded into s.t3.canaryOk
+      if(tAtk - s.t3.epochT >= s.t3.epochLen){
+        s.t3.epochT = tAtk;
+        const arms = [[0.25,'const'],[0.5,'const'],[1,'const'],[2,'const'],[0.5,'burst'],[1,'burst']];
+        let best = arms[0], bestV = -1;
+        arms.forEach(a=>{
+          const key = a.join(':');
+          const v = s.t3.armVal.get(key);
+          const est = v===undefined ? 999 : v; // optimistic init -> explore first
+          if(est > bestV){ bestV = est; best = a; }
+        });
+        // reward the previous arm by how much got through (approximate via last stage)
+        if(s.t3.lastArm){
+          const key = s.t3.lastArm.join(':');
+          const got = s.stage < 2 ? 1 : (s.stage===2?0.3:0.0);
+          const prev = s.t3.armVal.get(key) ?? got;
+          s.t3.armVal.set(key, prev + 0.5*(got-prev));
+        }
+        s.t3.lastArm = best;
+      }
+      rate = c.rate * (s.t3.lastArm ? s.t3.lastArm[0] : 1);
+      pattern = s.t3.lastArm ? s.t3.lastArm[1] : 'const';
+    }
+    rate *= s.attackMult; // response-ladder attenuation
+    let inst;
+    if(pattern === "const"){
+      inst = rate;
+    } else if(pattern === "burst"){
+      const cyclePos = tAtk % 5;
+      inst = cyclePos < 1 ? rate*5 : 0;
+    } else {
+      // periodic: re-send just inside the idle timeout, same mean rate
+      const period = Math.max(1, c.idle - 1);
+      s.periodicAcc += dt;
+      if(s.periodicAcc >= period){ s.periodicAcc = 0; s.periodicBudget = rate*period; }
+      const instant = s.periodicBudget / dt > 0 ? Math.min(s.periodicBudget, rate*period*(dt/0.2)) : 0;
+      s.periodicBudget = Math.max(0, s.periodicBudget - instant);
+      inst = instant/dt;
+    }
+    if(c.tier === "T4" && c.rampS > 0){
+      const rampFactor = Math.min(1, Math.max(0, tAtk / c.rampS));
+      inst *= rampFactor;
+    }
+    return inst;
+  }
+
+  function step(s, c, dt){
+    s.t += dt;
+    const phase = phaseAt(s.t, effAttackDur(c));
+    if(phase !== s.phase){ s.phase = phase; logPhase(s, phase); }
+
+    // ---- traffic ----
+    const benignBase = Math.max(2, c.n*0.22);
+    const benignRate = Math.max(0, benignBase + gauss(s.rng)*Math.sqrt(benignBase)*0.6);
+    const attackRate = attackerInstRate(s, c, dt);
+    const total = benignRate + attackRate;
+    const capPps = c.cap * PPS_PER_MBPS;
+
+    // ---- latency model: M/M/1-ish, saturating ----
+    const util = Math.min(0.985, total / capPps);
+    const baseLat = 2.2;
+    const queueLat = util > 0.05 ? (1/(1-util) - 1) * 9 : 0;
+    const cpuUtil = Math.min(1, total / CPU_CAP_PPS);
+    const cpuLat = cpuUtil>0.6 ? (cpuUtil-0.6)*14 : 0;
+    const noise = Math.abs(gauss(s.rng))*1.1;
+    const latency = baseLat + queueLat + cpuLat + noise;
+    if(phase === "warm") s.latBase.push(latency);
+    if(phase === "attack") s.latAttack.push(latency);
+    s.peakCpu = Math.max(s.peakCpu, cpuUtil*100);
+
+    // ---- churn: random benign relocation; a fraction skip the port-down signal ----
+    const lam = c.churnPerHour/3600;
+    if(s.rng() < lam*dt){
+      const withPortDown = s.rng() < 0.6;
+      if(!withPortDown) s.bEvents++;       // only a "move without port-down" risks a false Check-B hit
+    }
+
+    // ---- detector window accumulation ----
+    s.windowAcc += dt;
+    s.windowRate.benign += benignRate*dt;
+    s.windowRate.attacker += attackRate*dt;
+    s.windowRate.n++;
+    if(s.windowAcc >= WINDOW_S){
+      evaluateWindow(s, c, total, capPps, cpuUtil);
+      s.windowAcc = 0; s.windowRate = {benign:0, attacker:0, n:0}; s.bEvents = 0;
+    }
+
+    // ---- series (decimated) ----
+    s.series.t.push(s.t);
+    s.series.benign.push(benignRate);
+    s.series.attacker.push(attackRate);
+    s.series.cap.push(capPps);
+    const win = s.latAttack.length ? s.latAttack : s.latBase;
+    const recent = win.slice(-40).slice().sort((a,b)=>a-b);
+    const p50 = recent.length ? recent[Math.floor(recent.length*0.5)] : latency;
+    const p95 = recent.length ? recent[Math.floor(recent.length*0.95)] : latency;
+    s.series.p50.push(p50);
+    s.series.p95.push(p95);
+    const maxPts = 1400;
+    if(s.series.t.length > maxPts){
+      ["t","benign","attacker","cap","p50","p95"].forEach(k=>s.series[k].shift());
+    }
+  }
+
+  function bindingScoreForTier(c, isAttacker){
+    if(!isAttacker) return {A:0, B:0};
+    switch(c.tier){
+      case "T0": return {A:1.0, B:0};                                   // no binding at all
+      case "T1": return {A: c.detector==="P0" ? 0.0 : 0.5, B:0};         // one ARP: counts fully for P0, weak for P1/P2
+      case "T2": return {A:0.0, B:0};                                    // real, already-bound identity
+      case "T3": return {A: c.detector==="P0" ? 0.0 : 0.3, B:0};         // base tier T1-like, partly evasive
+      case "T4": return {A:0.0, B:0};                                    // compromised host, valid binding -- mimicry is behavioral only
+      default: return {A:0, B:0};
+    }
+  }
+
+  function evaluateWindow(s, c, totalNow, capPps, cpuUtil){
+    const atkShare = s.windowRate.attacker / Math.max(1e-6, s.windowRate.benign + s.windowRate.attacker);
+    const atkPerSrc = (s.windowRate.attacker / WINDOW_S) / Math.max(1, c.k);
+    let flagged = false, score = 0;
+
+    if(c.detector === "B0"){
+      // no detection, no mitigation
+    } else if(c.detector === "B1"){
+      flagged = (totalNow) > 150;
+      score = totalNow/150;
+    } else if(c.detector === "B2"){
+      flagged = totalNow > 150 && cpuUtil*100 > 40;
+      score = Math.min(totalNow/150, cpuUtil*100/40);
+    } else if(c.detector === "B3"){
+      const lo=10, hi=100;
+      const mid = atkPerSrc>=lo && atkPerSrc<hi ? atkShare : 0;
+      const high = atkPerSrc>=hi ? atkShare : 0;
+      flagged = (mid+high) >= 0.5 || (atkPerSrc>=hi && c.k<=4);
+      score = mid+high;
+    } else {
+      // P0 / P1 / P2: identity + location + (P2) behaviour, fused
+      const b = bindingScoreForTier(c, s.windowRate.attacker>0);
+      const A = b.A;
+      const B = s.bEvents > 0 ? 1.0 : 0.0;
+      let C = 0;
+      if((c.detector === "P2" || c.detector === "P3") && s.windowRate.attacker>0){
+        // behavioural evidence: scales with rate magnitude and, strongly, with periodic/burst regularity
+        const rateSignal = Math.min(1, atkPerSrc/60);
+        const patternSignal = c.pattern === "periodic" ? 0.8 : c.pattern === "burst" ? 0.55 : 0.25;
+        C = Math.min(1, 0.5*rateSignal + 0.5*patternSignal);
+      }
+      let D = 0;
+      const ownRate = s.windowRate.attacker / WINDOW_S;
+      if(c.detector === "P3"){
+        if(s.ownRateEwma === null || s.ownRateEwma === undefined) s.ownRateEwma = 0;
+        const dMult = 4.0, dFloor = 2.0, dAlpha = 0.15;
+        const dFlag = ownRate > (s.ownRateEwma * dMult + dFloor);
+        D = dFlag ? 1.0 : 0.0;
+        if(dFlag){ s.dFlaggedWindows = (s.dFlaggedWindows||0) + 1; }
+        else {
+          // Baseline adapts only on windows Check D itself didn't flag -- the seam a
+          // patient, slow-ramping T4 can exploit (see the ramp-up control above).
+          s.ownRateEwma = (1-dAlpha)*s.ownRateEwma + dAlpha*ownRate;
+        }
+      }
+      score = A + B + ((c.detector==="P2"||c.detector==="P3") ? C : 0) + D;
+      flagged = score >= 1.0;
+      if(B > 0 && s.windowRate.attacker === 0){
+        s.falseAlerts++;        // a churn event flagged with no attacker present this window
+      }
+      if(c.detector === "P3" && D > 0 && s.windowRate.attacker === 0){
+        s.falseAlerts++;
+      }
+    }
+
+    s.scoreHist.push(score);
+    if(flagged){
+      s.consecFlag++; s.consecClear = 0;
+      if(s.consecFlag === 1){
+        logEvent(s, "a", `alert  stage=${c.detector}  score=${score.toFixed(2)}`);
+        if(s.detectedAt === null && s.phase === "attack") s.detectedAt = s.t - PHASES.WARM;
+      }
+      if(s.consecFlag >= 2 && s.stage < 2){ s.stage = 2; s.attackMult = 0.15; logEvent(s,"m",`meter  attacker rate cut to 15%`); }
+      if(s.consecFlag >= 3 && s.stage < 3){ s.stage = 3; s.attackMult = 0.0; logEvent(s,"d",`drop   attacker blocked`); }
+    } else {
+      s.consecFlag = 0; s.consecClear++;
+      if(s.consecClear >= 4 && s.stage > 0){
+        s.stage = 0; s.attackMult = 1.0;
+        logEvent(s,"c",`clear  mitigation lifted`);
+      }
+    }
+    updateTiles(s, c);
+  }
+
+  function logPhase(s, phase){
+    const map = {warm:"warm-up begins", attack:"attack window begins", cool:"cooldown begins", done:"run complete"};
+    if(map[phase]) logEvent(s, "f", map[phase]);
+  }
+  function logEvent(s, cls, text){
+    const row = `<div class="${cls}">[${s.t.toFixed(1)}s] ${text}</div>`;
+    s.log.push(row);
+    const d = el("log");
+    d.insertAdjacentHTML("beforeend", row);
+    d.scrollTop = d.scrollHeight;
+  }
+
+  function updateTiles(s, c){
+    el("tDetected").textContent = s.detectedAt!==null ? "yes" : (c.tier==="none" ? "n/a" : "not yet");
+    el("tDetected").className = "v " + (s.detectedAt!==null ? "good" : (c.tier==="none"?"":"warn"));
+    el("tTTD").textContent = s.detectedAt!==null ? s.detectedAt.toFixed(1)+"s" : "—";
+    const base = s.latBase.length ? pctl(s.latBase,0.95) : 0;
+    const atk = s.latAttack.length ? pctl(s.latAttack,0.95) : base;
+    const infl = base>0 ? ((atk-base)/base*100) : 0;
+    el("tLatency").textContent = base>0 ? `${fmt(atk,1)}ms (${infl>=0?'+':''}${fmt(infl,0)}%)` : "—";
+    el("tLatency").className = "v " + (infl>=20?"bad":infl>=8?"warn":"good");
+    el("tFP").textContent = s.falseAlerts;
+    el("tFP").className = "v " + (s.falseAlerts>0?"warn":"good");
+    el("tCPU").textContent = fmt(s.peakCpu,0)+"%";
+    el("tCPU").className = "v " + (s.peakCpu>85?"bad":s.peakCpu>55?"warn":"good");
+    const stages = ["clear","alert","meter","drop"];
+    el("tStage").textContent = stages[s.stage];
+    el("tStage").className = "v " + (s.stage>=2?"bad":s.stage===1?"warn":"good");
+  }
+  function pctl(arr, p){ const a=arr.slice().sort((x,y)=>x-y); return a[Math.min(a.length-1, Math.floor(a.length*p))]; }
+
+  // ---------- drawing ----------
+  function sizeCanvas(c){
+    const ratio = window.devicePixelRatio || 1;
+    const w = c.clientWidth, h = c.clientHeight || +c.getAttribute('height');
+    if(c.width !== w*ratio || c.height !== h*ratio){ c.width = w*ratio; c.height = h*ratio; }
+    const ctx = c.getContext("2d");
+    ctx.setTransform(ratio,0,0,ratio,0,0);
+    return {ctx, w, h};
+  }
+  function drawSeries(canvasId, series, lines, yMaxOverride){
+    const c = el(canvasId);
+    const {ctx,w,h} = sizeCanvas(c);
+    ctx.clearRect(0,0,w,h);
+    const pad = {l:6,r:6,t:6,b:16};
+    const plotW = w-pad.l-pad.r, plotH = h-pad.t-pad.b;
+    const tArr = series.t;
+    if(tArr.length < 2) return;
+    const tMin = tArr[0], tMax = tArr[tArr.length-1];
+    let yMax = yMaxOverride;
+    if(!yMax){
+      yMax = 1;
+      lines.forEach(ln=>{ series[ln.key].forEach(v=>{ if(v>yMax) yMax=v; }); });
+      yMax *= 1.15;
+    }
+    // phase shading
+    function xAt(t){ return pad.l + (t-tMin)/(tMax-tMin||1)*plotW; }
+    function yAt(v){ return pad.t + plotH - (v/yMax)*plotH; }
+    const warmEnd = PHASES.WARM, atkEnd = PHASES.WARM+PHASES.ATTACK;
+    ctx.fillStyle = "rgba(255,107,107,0.08)";
+    if(atkEnd > tMin && warmEnd < tMax) ctx.fillRect(xAt(Math.max(tMin,warmEnd)),pad.t,xAt(Math.min(tMax,atkEnd))-xAt(Math.max(tMin,warmEnd)),plotH);
+    lines.forEach(ln=>{
+      ctx.beginPath();
+      ctx.strokeStyle = ln.color; ctx.lineWidth = ln.w||1.6;
+      if(ln.dash) ctx.setLineDash(ln.dash); else ctx.setLineDash([]);
+      series[ln.key].forEach((v,i)=>{
+        const x = xAt(tArr[i]), y = yAt(v);
+        i===0 ? ctx.moveTo(x,y) : ctx.lineTo(x,y);
+      });
+      ctx.stroke();
+    });
+    ctx.setLineDash([]);
+  }
+
+  function render(){
+    if(!state) return;
+    drawSeries("chartRate", state.series, [
+      {key:"cap", color:"rgba(154,166,189,0.55)", w:1.2, dash:[4,3]},
+      {key:"benign", color:"#5ea8ff"},
+      {key:"attacker", color:"#ff6b6b"}
+    ]);
+    drawSeries("chartLatency", state.series, [
+      {key:"p50", color:"#8b7cf6"},
+      {key:"p95", color:"#f2b84b"}
+    ], Math.max(30, state.latAttack.length? pctl(state.latAttack,0.95)*1.3 : 30));
+  }
+
+  function tick(){
+    if(!state || !state.running) return;
+    const c = cfg();
+    for(let i=0;i<speed;i++){
+      if(phaseAt(state.t) === "done"){ finish(); break; }
+      step(state, c, DT);
+    }
+    render();
+    rafId = requestAnimationFrame(tick);
+  }
+
+  function finish(){
+    state.running = false;
+    el("startBtn").textContent = "Start";
+    logEvent(state, "f", "run complete — adjust the dials and press Start to try another cell");
+  }
+
+  function reset(){
+    if(rafId) cancelAnimationFrame(rafId);
+    state = newState();
+    el("log").innerHTML = "";
+    el("phaseDot").className = "dot idle";
+    el("phaseLabel").textContent = "idle · press Start";
+    el("startBtn").textContent = "Start";
+    ["tDetected","tTTD","tLatency"].forEach(id=>{ el(id).textContent = "—"; el(id).className="v"; });
+    el("tFP").textContent="0"; el("tFP").className="v";
+    el("tCPU").textContent="0%"; el("tCPU").className="v";
+    el("tStage").textContent="clear"; el("tStage").className="v good";
+    render();
+  }
+
+  function start(){
+    if(!state) state = newState();
+    if(state.running) return;
+    state.running = true;
+    el("startBtn").textContent = "Pause";
+    rafId = requestAnimationFrame(tick);
+  }
+  function pause(){
+    if(state) state.running = false;
+    el("startBtn").textContent = "Start";
+    if(rafId) cancelAnimationFrame(rafId);
+  }
+
+  el("startBtn").addEventListener("click", ()=>{
+    if(state && state.running) pause(); else start();
+  });
+  el("resetBtn").addEventListener("click", reset);
+  document.querySelectorAll(".speedrow button").forEach(b=>{
+    b.addEventListener("click", ()=>{
+      document.querySelectorAll(".speedrow button").forEach(x=>x.classList.remove("sel"));
+      b.classList.add("sel"); speed = +b.dataset.sp;
+    });
+  });
+
+  const labelMap = {
+    idle: v=>v+" s", cap: v=>v+" Mbps", rate: v=>v+" pps", k: v=>v,
+    churn: v=>v+" / hour", n: v=>v, ramp: v=>v+" s"
+  };
+  ["idle","cap","rate","k","churn","n","ramp"].forEach(id=>{
+    const out = el(id+"V");
+    ctrl[id].addEventListener("input", ()=>{ out.textContent = labelMap[id](ctrl[id].value); });
+  });
+  syncRampVisibility();
+
+  window.addEventListener("resize", render);
+  const obs = new ResizeObserver(render);
+  obs.observe(el("chartRate")); obs.observe(el("chartLatency"));
+
+  function updatePhaseDot(){
+    if(!state) return;
+    const map = {idle:["idle","idle · press Start"], warm:["warm","warm-up"], attack:["atk","attack window"], cool:["cool","cooldown"], done:["idle","done"]};
+    const [cls,label] = map[state.phase] || map.idle;
+    el("phaseDot").className = "dot "+cls;
+    el("phaseLabel").textContent = label + "  (t="+state.t.toFixed(1)+"s)";
+    requestAnimationFrame(updatePhaseDot);
+  }
+  requestAnimationFrame(updatePhaseDot);
+
+  reset();
+})();
+</script>
+</body>
+</html>
