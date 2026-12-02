@@ -1,0 +1,18 @@
+{
+ "n_hosts": 12,
+ "warmup_s": 8,
+ "cooldown_s": 5,
+ "cap_mbps": 10.0,
+ "window_s": 5,
+ "churn_per_hour": 0,
+ "seed": 101,
+ "detector": "B3",
+ "tier": "T4",
+ "rate": 40.0,
+ "pattern": "const",
+ "k_sources": 2,
+ "attack_s": 20,
+ "ramp_s": 0,
+ "ctrl": {},
+ "out_dir": "runs/battery2/out_B3_T4fast_s101"
+}

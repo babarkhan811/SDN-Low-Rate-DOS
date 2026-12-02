@@ -1,0 +1,134 @@
+{
+ "h1": {
+  "name": "h1",
+  "mac": "00:00:00:00:00:01",
+  "ip": "10.0.0.1",
+  "intf": "h1-eth0",
+  "role": "dhcp",
+  "dpid": 2,
+  "port": 2,
+  "sw_intf": "s2-eth2",
+  "leaf": "s2"
+ },
+ "h2": {
+  "name": "h2",
+  "mac": "00:00:00:00:00:02",
+  "ip": "10.0.0.2",
+  "intf": "h2-eth0",
+  "role": "probe",
+  "dpid": 2,
+  "port": 3,
+  "sw_intf": "s2-eth3",
+  "leaf": "s2"
+ },
+ "h3": {
+  "name": "h3",
+  "mac": "00:00:00:00:00:03",
+  "ip": "10.0.0.3",
+  "intf": "h3-eth0",
+  "role": "benign",
+  "dpid": 2,
+  "port": 4,
+  "sw_intf": "s2-eth4",
+  "leaf": "s2"
+ },
+ "h4": {
+  "name": "h4",
+  "mac": "00:00:00:00:00:04",
+  "ip": "10.0.0.4",
+  "intf": "h4-eth0",
+  "role": "static",
+  "dpid": 3,
+  "port": 2,
+  "sw_intf": "s3-eth2",
+  "leaf": "s3"
+ },
+ "h5": {
+  "name": "h5",
+  "mac": "00:00:00:00:00:05",
+  "ip": "10.0.0.5",
+  "intf": "h5-eth0",
+  "role": "benign",
+  "dpid": 3,
+  "port": 3,
+  "sw_intf": "s3-eth3",
+  "leaf": "s3"
+ },
+ "h6": {
+  "name": "h6",
+  "mac": "00:00:00:00:00:06",
+  "ip": "10.0.0.6",
+  "intf": "h6-eth0",
+  "role": "echo",
+  "dpid": 3,
+  "port": 4,
+  "sw_intf": "s3-eth4",
+  "leaf": "s3"
+ },
+ "h7": {
+  "name": "h7",
+  "mac": "00:00:00:00:00:07",
+  "ip": "10.0.0.7",
+  "intf": "h7-eth0",
+  "role": "benign",
+  "dpid": 4,
+  "port": 2,
+  "sw_intf": "s4-eth2",
+  "leaf": "s4"
+ },
+ "h8": {
+  "name": "h8",
+  "mac": "00:00:00:00:00:08",
+  "ip": "10.0.0.8",
+  "intf": "h8-eth0",
+  "role": "benign",
+  "dpid": 4,
+  "port": 3,
+  "sw_intf": "s4-eth3",
+  "leaf": "s4"
+ },
+ "h9": {
+  "name": "h9",
+  "mac": "00:00:00:00:00:09",
+  "ip": "10.0.0.9",
+  "intf": "h9-eth0",
+  "role": "benign",
+  "dpid": 4,
+  "port": 4,
+  "sw_intf": "s4-eth4",
+  "leaf": "s4"
+ },
+ "h10": {
+  "name": "h10",
+  "mac": "00:00:00:00:00:0a",
+  "ip": "10.0.0.10",
+  "intf": "h10-eth0",
+  "role": "benign",
+  "dpid": 5,
+  "port": 2,
+  "sw_intf": "s5-eth2",
+  "leaf": "s5"
+ },
+ "h11": {
+  "name": "h11",
+  "mac": "00:00:00:00:00:0b",
+  "ip": "10.0.0.11",
+  "intf": "h11-eth0",
+  "role": "benign",
+  "dpid": 5,
+  "port": 3,
+  "sw_intf": "s5-eth3",
+  "leaf": "s5"
+ },
+ "h12": {
+  "name": "h12",
+  "mac": "00:00:00:00:00:0c",
+  "ip": "10.0.0.12",
+  "intf": "h12-eth0",
+  "role": "attacker",
+  "dpid": 5,
+  "port": 4,
+  "sw_intf": "s5-eth4",
+  "leaf": "s5"
+ }
+}

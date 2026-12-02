@@ -2,8 +2,8 @@ import csv
 import statistics as st
 from sim_core import Cfg, run_cell
 
-import os
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sweep_results")
+import os
 os.makedirs(OUT, exist_ok=True)
 
 SEEDS_A = list(range(1, 9))     # 8 reps
@@ -28,7 +28,7 @@ def agg(rows, keys):
 def sweep_A():
     rows = []
     rates = [5, 10, 20, 50, 100, 200, 500]
-    for det in ["B0", "B1", "B3"]:
+    for det in ["B0", "B1", "B2", "B3"]:
         for rate in rates:
             cell = []
             for seed in SEEDS_A:
@@ -106,11 +106,18 @@ def sweep_E():
     rows = []
     attack_s = 1800  # 30 min patient window, long enough for the ramp sweep to matter
     ramps = [0, 30, 60, 90, 120, 150, 180, 240, 300, 450, 600]
+    # Canonical T4 scenario is now a SINGLE compromised host (k=1), matching the
+    # per-host Check D model (revision 2 of sim_core.py): with the self-baseline
+    # genuinely per-host, splitting the same aggregate rate across many hosts
+    # (k=10, as used in the original aggregate-model figure) pushes each
+    # individual host's own rate close to Check D's d_floor, confounding the
+    # ramp-duration effect with a load-distribution effect. The k-distribution
+    # question is tested on its own terms in sweep_I (E11, coordinated variant).
     for det in ["B3", "P2", "P3"]:
         for ramp_s in ramps:
             cell = []
             for seed in SEEDS_E:
-                c = Cfg(detector=det, tier="T4", pattern="const", rate=40, k=10,
+                c = Cfg(detector=det, tier="T4", pattern="const", rate=40, k=1,
                         n=50, attack_s=attack_s, ramp_s=ramp_s)
                 cell.append(run_cell(c, seed * 5000 + ramp_s))
             a = agg(cell, ["ttd", "p95_inflation_pct", "peak_cpu_pct"])

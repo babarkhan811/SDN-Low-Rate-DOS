@@ -1,0 +1,13 @@
+ramp_s,detector,detect_rate
+0,P3_CheckD,1.0
+0,IsolationForest,1.0
+30,P3_CheckD,1.0
+30,IsolationForest,1.0
+60,P3_CheckD,1.0
+60,IsolationForest,1.0
+90,P3_CheckD,0.0
+90,IsolationForest,1.0
+120,P3_CheckD,0.0
+120,IsolationForest,1.0
+180,P3_CheckD,0.0
+180,IsolationForest,1.0
